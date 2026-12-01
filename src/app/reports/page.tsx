@@ -87,7 +87,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import Image from "next/image";
 import { buildAccountingReport, reportDateKey } from '@/lib/accounting-report';
-import { buildPaymentSalesReport, type PaymentMethodFilter } from '@/lib/payment-sales-report';
+import { buildPaymentSalesReport, firstPaymentSaleDate, type PaymentMethodFilter } from '@/lib/payment-sales-report';
 
 export const dynamic = 'force-dynamic';
 
@@ -194,6 +194,7 @@ export default function AccountingPage() {
   }, [db, profile?.colmadoId]);
 
   const { data: rawTransactions, isLoading: isTxLoading } = useCollection(transactionsQuery);
+  const firstRecordedPaymentDate = useMemo(() => firstPaymentSaleDate(rawTransactions || []), [rawTransactions]);
 
   const entriesQuery = useMemoFirebase(() => {
     if (!profile?.colmadoId) return null;
@@ -797,9 +798,9 @@ export default function AccountingPage() {
 
           <Dialog open={isPaymentReportOpen} onOpenChange={setIsPaymentReportOpen}>
             <DialogTrigger asChild>
-              <button type="button" className="relative w-full text-left border-none shadow-xl rounded-3xl bg-blue-600 text-white overflow-hidden group cursor-pointer hover:scale-[1.02] transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700" onClick={() => { setPaymentReportStartDate(startDate); setPaymentReportEndDate(endDate); }} aria-label="Ver facturas cobradas con tarjeta y efectivo">
+              <button type="button" disabled={isTxLoading} className="relative w-full text-left border-none shadow-xl rounded-3xl bg-blue-600 text-white overflow-hidden group cursor-pointer hover:scale-[1.02] transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-60 disabled:cursor-wait" onClick={() => { setPaymentReportStartDate(firstRecordedPaymentDate || startDate); setPaymentReportEndDate(reportDateKey(new Date())); }} aria-label="Ver facturas cobradas con tarjeta y efectivo">
                 <div className="absolute right-[-20px] top-[-20px] opacity-10 rotate-12 group-hover:scale-110 transition-transform duration-500"><CreditCard className="h-24 w-24" /></div>
-                <div className="relative p-4"><p className="text-[10px] font-black uppercase tracking-widest opacity-80">Ventas Tarjeta</p><p className="text-xl font-black mt-1">{rd(stats.cardSales)}</p><p className="text-[9px] mt-1 opacity-80 font-bold uppercase">Ver facturas e imprimir</p></div>
+                <div className="relative p-4"><p className="text-[10px] font-black uppercase tracking-widest opacity-80">Ventas Tarjeta · período seleccionado</p><p className="text-xl font-black mt-1">{rd(stats.cardSales)}</p><p className="text-[9px] mt-1 opacity-80 font-bold uppercase">Abrir historial de efectivo y tarjeta</p></div>
               </button>
             </DialogTrigger>
             <DialogContent className="sm:max-w-6xl max-h-[90vh] flex flex-col overflow-hidden">

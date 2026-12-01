@@ -18,6 +18,16 @@ const itemAmount = (value: unknown): number | null => {
   return Number.isFinite(number) && number >= 0 ? Math.round(number * 100) / 100 : null;
 };
 
+export function firstPaymentSaleDate(transactions: any[]): string {
+  return transactions.reduce((first, tx) => {
+    if (tx.isAnnulled || !SALE_TYPES.has(String(tx.transactionType || ''))) return first;
+    const cashCents = amount(tx.cashAmount ?? (['Efectivo', 'Cash'].includes(tx.paymentMethod) ? tx.totalAmount : 0));
+    const cardCents = amount(tx.cardAmount ?? (['Tarjeta', 'Card'].includes(tx.paymentMethod) ? tx.totalAmount : 0));
+    const date = reportDateKey(tx.createdAt);
+    return date && (cashCents > 0 || cardCents > 0) && (!first || date < first) ? date : first;
+  }, '' as string);
+}
+
 export function buildPaymentSalesReport(transactions: any[], startDate: string, endDate: string, method: PaymentMethodFilter = 'all') {
   const rows: PaymentSaleRow[] = !startDate || !endDate || startDate > endDate ? [] : transactions.flatMap((tx): PaymentSaleRow[] => {
     const date = reportDateKey(tx.createdAt);
