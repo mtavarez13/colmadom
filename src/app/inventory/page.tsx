@@ -32,7 +32,9 @@ import {
   Check,
   Save,
   Download,
-  Scissors
+  Scissors,
+  Eye,
+  EyeOff
 } from "lucide-react";
 import {
   Table,
@@ -66,7 +68,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { useUser, useFirestore, useDoc, useCollection, useMemoFirebase } from "@/firebase";
-import { doc, collection, increment, query, where, orderBy, limit, getDoc, setDoc } from "firebase/firestore";
+import { doc, collection, increment, query, where, orderBy, limit, getDoc, setDoc, updateDoc } from "firebase/firestore";
 import { setDocumentNonBlocking, updateDocumentNonBlocking, deleteDocumentNonBlocking } from "@/firebase/non-blocking-updates";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
@@ -103,6 +105,7 @@ export default function InventoryPage() {
   
   const [searchTerm, setSearchTerm] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [visibilitySavingId, setVisibilitySavingId] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
 
@@ -343,6 +346,27 @@ export default function InventoryPage() {
     setIsRestockDialogOpen(false);
     setRestockProduct(null);
     setRestockQuantity("");
+  };
+
+  const handleToggleProductVisibility = async (product: any) => {
+    if (!db || !profile?.colmadoId || profile.role !== 'Admin' || visibilitySavingId) return;
+    const makeVisible = product.isActive === false;
+    if (!makeVisible && Number(product.quantityInStock) > 0) {
+      toast({ variant: 'destructive', title: 'El producto tiene existencia', description: 'Esta opción permite ocultar productos con stock en cero.' });
+      return;
+    }
+    setVisibilitySavingId(product.id);
+    try {
+      await updateDoc(doc(db, 'colmados', profile.colmadoId, 'products', product.id), {
+        isActive: makeVisible,
+        updatedAt: new Date().toISOString(),
+      });
+      toast({ title: makeVisible ? 'Producto habilitado para ventas' : 'Producto oculto de ventas', description: product.name });
+    } catch {
+      toast({ variant: 'destructive', title: 'No se pudo actualizar el producto', description: 'Comprueba tu conexión y vuelve a intentarlo.' });
+    } finally {
+      setVisibilitySavingId(null);
+    }
   };
 
   const handleDeleteRequest = (product: any) => {
@@ -946,6 +970,7 @@ export default function InventoryPage() {
                       <div>
                         <p className="font-black text-primary text-md uppercase leading-none">{product.name}</p>
                         <Badge variant="outline" className="text-[8px] font-black uppercase opacity-50 border-primary/20 mt-2">{product.category}</Badge>
+                        {product.isActive === false && <Badge variant="secondary" className="ml-2 text-[8px] font-black uppercase">Oculto en ventas</Badge>}
                       </div>
                     </div>
                   </TableCell>
@@ -963,6 +988,11 @@ export default function InventoryPage() {
                   </TableCell>
                   <TableCell className="text-right px-8">
                     <div className="flex justify-end gap-2">
+                      {profile?.role === 'Admin' && (product.isActive === false || Number(product.quantityInStock) <= 0) && (
+                        <Button variant="outline" size="icon" className="h-11 w-11 rounded-xl border-2" onClick={() => handleToggleProductVisibility(product)} disabled={visibilitySavingId === product.id} title={product.isActive === false ? 'Habilitar en POS y minimarket' : 'Ocultar de POS y minimarket'} aria-label={product.isActive === false ? `Habilitar ${product.name} en ventas` : `Ocultar ${product.name} de ventas`}>
+                          {visibilitySavingId === product.id ? <Loader2 className="h-5 w-5 animate-spin" /> : product.isActive === false ? <Eye className="h-5 w-5" /> : <EyeOff className="h-5 w-5" />}
+                        </Button>
+                      )}
                       <Button variant="outline" size="icon" className="h-11 w-11 rounded-xl border-2 hover:bg-primary hover:text-white transition-all shadow-sm" onClick={() => { setRestockProduct(product); setIsRestockDialogOpen(true); }} title="Entrada"><PlusCircle className="h-5 w-5" /></Button>
                       <Button variant="ghost" size="icon" className="h-11 w-11 rounded-xl text-primary hover:bg-primary/10 border-2 border-transparent" onClick={() => handleOpenEdit(product)} title="Editar"><Edit className="h-5 w-5" /></Button>
                       <Button variant="ghost" size="icon" className="h-11 w-11 rounded-xl text-destructive hover:bg-destructive/5 border-2 border-transparent hover:border-destructive/20 transition-all" onClick={() => handleDeleteRequest(product)} title="Eliminar"><Trash2 className="h-5 w-5" /></Button>

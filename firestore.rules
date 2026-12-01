@@ -161,7 +161,12 @@ service cloud.firestore {
       match /products/{productId} {
         allow read, get, list: if true;
         allow create, delete: if isStaffOf(colmadoId);
-        allow update: if isStaffOf(colmadoId) || (isDriverOf(colmadoId) &&
+        allow update: if (isStaffOf(colmadoId) &&
+          (isPlatformAdmin() ||
+           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isActive']) ||
+           (getUserData().get('role', '') == 'Admin' &&
+            (request.resource.data.get('isActive', true) != false ||
+             resource.data.get('quantityInStock', 0) <= 0)))) || (isDriverOf(colmadoId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quantityInStock']) &&
           request.resource.data.get('quantityInStock', 0) <= resource.data.get('quantityInStock', 0));
       }

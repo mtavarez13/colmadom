@@ -170,6 +170,7 @@ export default function POSPage() {
     return collection(db, "colmados", profile.colmadoId, "products");
   }, [db, profile?.colmadoId]);
   const { data: products } = useCollection(productsQuery);
+  const availableProducts = useMemo(() => (products || []).filter(product => product.isActive !== false && product.isDeleted !== true), [products]);
 
   const customersQuery = useMemoFirebase(() => {
     if (!profile?.colmadoId || !db) return null;
@@ -281,6 +282,7 @@ export default function POSPage() {
   }, []);
 
   const handleProductSelection = useCallback((product: any) => {
+    if (product.isActive === false || product.isDeleted === true) return;
     if (product.isFractionalOnly || product.isBreakdownAllowed) {
       setSelectedProductForWeight(product);
       setBreakdownAmount("");
@@ -291,19 +293,19 @@ export default function POSPage() {
 
   const processBarcode = useCallback((code: string) => {
     const term = code.trim();
-    if (!term || !products) return;
+    if (!term || !availableProducts.length) return;
     if (lastScannedCodeRef.current === term) return;
     lastScannedCodeRef.current = term;
     setTimeout(() => { lastScannedCodeRef.current = ""; }, 1000);
     const parsed = parseVariableWeightBarcode(term);
     if (parsed) {
-      const product = products.find(p => parsed.type === 'article' ? (p.barcode === parsed.articleCode || p.barcode2 === parsed.articleCode || p.barcode3 === parsed.articleCode || p.codigoBalanza?.toString() === parsed.articleCode) : (p.codigoBalanza?.toString() === parsed.plu?.toString()));
+      const product = availableProducts.find(p => parsed.type === 'article' ? (p.barcode === parsed.articleCode || p.barcode2 === parsed.articleCode || p.barcode3 === parsed.articleCode || p.codigoBalanza?.toString() === parsed.articleCode) : (p.codigoBalanza?.toString() === parsed.plu?.toString()));
       if (product) { addToCart(product, parsed.weight, true); setSearchTerm(""); return true; }
     }
-    const match = products.find(p => p.barcode === term || p.barcode2 === term || p.barcode3 === term || p.codigoBalanza?.toString() === term || (term.length === 13 && term.startsWith("0") && p.barcode === term.substring(1)) || (term.length === 14 && term.startsWith("0") && p.barcode === term.substring(1)));
+    const match = availableProducts.find(p => p.barcode === term || p.barcode2 === term || p.barcode3 === term || p.codigoBalanza?.toString() === term || (term.length === 13 && term.startsWith("0") && p.barcode === term.substring(1)) || (term.length === 14 && term.startsWith("0") && p.barcode === term.substring(1)));
     if (match) { if (term.length >= 13) { addToCart(match); } else { handleProductSelection(match); } setSearchTerm(""); return true; }
     return false;
-  }, [products, addToCart, handleProductSelection]);
+  }, [availableProducts, addToCart, handleProductSelection]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') { e.preventDefault(); processBarcode(searchTerm); }
@@ -514,16 +516,15 @@ export default function POSPage() {
   }, [profile, physicalTotal, colmado, user, quickStats, db, toast]);
 
   const filteredDisplayProducts = useMemo(() => {
-    if (!products) return [];
-    if (!searchTerm) return products.slice(0, 20);
-    return products.filter(p => 
+    if (!searchTerm) return availableProducts.slice(0, 20);
+    return availableProducts.filter(p =>
       String(p.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       p.barcode?.includes(searchTerm) ||
       p.barcode2?.includes(searchTerm) ||
       p.barcode3?.includes(searchTerm) ||
       p.codigoBalanza?.toString() === searchTerm
     ).slice(0, 30);
-  }, [products, searchTerm]);
+  }, [availableProducts, searchTerm]);
 
   if (!mounted) return null;
 

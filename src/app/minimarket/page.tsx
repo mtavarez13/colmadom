@@ -193,6 +193,7 @@ export default function MiniMarketPage() {
     return collection(db, "colmados", profile.colmadoId, "products");
   }, [db, profile?.colmadoId]);
   const { data: products, isLoading: isProductsLoading } = useCollection(productsQuery);
+  const availableProducts = useMemo(() => (products || []).filter(product => product.isActive !== false && product.isDeleted !== true), [products]);
 
   const customersQuery = useMemoFirebase(() => {
     if (!profile?.colmadoId) return null;
@@ -329,6 +330,7 @@ export default function MiniMarketPage() {
   }, []);
 
   const handleProductSelection = useCallback((product: any) => {
+    if (product.isActive === false || product.isDeleted === true) return;
     if (product.isBreakdownAllowed || product.unitType === 'lb' || product.codigoBalanza) {
       setSelectedProductForWeight(product);
       setBreakdownAmount("");
@@ -339,7 +341,7 @@ export default function MiniMarketPage() {
 
   const processBarcode = useCallback((code: string) => {
     const term = code.trim();
-    if (!term || !products) return;
+    if (!term || !availableProducts.length) return;
 
     if (lastScannedCodeRef.current === term) return;
     lastScannedCodeRef.current = term;
@@ -347,7 +349,7 @@ export default function MiniMarketPage() {
 
     const parsed = parseVariableWeightBarcode(term);
     if (parsed) {
-      const product = products.find(p => 
+      const product = availableProducts.find(p =>
         parsed.type === 'article' 
           ? (p.barcode === parsed.articleCode || p.barcode2 === parsed.articleCode || p.barcode3 === parsed.articleCode || p.codigoBalanza?.toString() === parsed.articleCode)
           : (p.codigoBalanza?.toString() === parsed.plu?.toString())
@@ -359,7 +361,7 @@ export default function MiniMarketPage() {
       }
     }
 
-    const match = products.find(p => 
+    const match = availableProducts.find(p =>
       p.barcode === term || 
       p.barcode2 === term || 
       p.barcode3 === term || 
@@ -378,7 +380,7 @@ export default function MiniMarketPage() {
       return true;
     }
     return false;
-  }, [products, addToCart, handleProductSelection]);
+  }, [availableProducts, addToCart, handleProductSelection]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
@@ -394,16 +396,15 @@ export default function MiniMarketPage() {
   }, [searchTerm, processBarcode]);
 
   const filteredDisplayProducts = useMemo(() => {
-    if (!products) return [];
-    if (!searchTerm) return products.slice(0, 20);
-    return products.filter(p => 
+    if (!searchTerm) return availableProducts.slice(0, 20);
+    return availableProducts.filter(p =>
       String(p.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       p.barcode?.includes(searchTerm) ||
       p.barcode2?.includes(searchTerm) ||
       p.barcode3?.includes(searchTerm) ||
       p.codigoBalanza?.toString() === searchTerm
     ).slice(0, 30);
-  }, [products, searchTerm]);
+  }, [availableProducts, searchTerm]);
 
   const handleCheckout = useCallback(async (method: string, options: any = {}) => {
     const colmadoId = profile?.colmadoId;

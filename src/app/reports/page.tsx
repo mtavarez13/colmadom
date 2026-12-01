@@ -87,6 +87,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import Image from "next/image";
 import { buildAccountingReport, reportDateKey } from '@/lib/accounting-report';
+import { buildPaymentSalesReport } from '@/lib/payment-sales-report';
 
 export const dynamic = 'force-dynamic';
 
@@ -133,6 +134,9 @@ export default function AccountingPage() {
   // Modal states
   const [isExpensesDetailOpen, setIsExpensesDetailOpen] = useState(false);
   const [isSalesDetailOpen, setIsSalesDetailOpen] = useState(false);
+  const [isPaymentReportOpen, setIsPaymentReportOpen] = useState(false);
+  const [paymentReportStartDate, setPaymentReportStartDate] = useState('');
+  const [paymentReportEndDate, setPaymentReportEndDate] = useState('');
   const [isInventoryInversionOpen, setIsInventoryInversionOpen] = useState(false);
   
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -144,6 +148,7 @@ export default function AccountingPage() {
   const [txForLocalPrint, setTxForLocalPrint] = useState<any>(null);
   const [monthlySummaryForPrint, setMonthlySummaryForPrint] = useState<any>(null);
   const [staffAuditPrint, setStaffAuditAuditPrint] = useState<any>(null);
+  const [paymentReportForPrint, setPaymentReportForPrint] = useState<any>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -233,6 +238,10 @@ export default function AccountingPage() {
       return matchesSearch;
     });
   }, [periodTransactions, searchTerm]);
+
+  const paymentReport = useMemo(() => buildPaymentSalesReport(rawTransactions || [], paymentReportStartDate, paymentReportEndDate),
+    [rawTransactions, paymentReportStartDate, paymentReportEndDate]);
+  const paymentReportPeriodValid = !!paymentReportStartDate && !!paymentReportEndDate && paymentReportStartDate <= paymentReportEndDate;
 
   const reportData = useMemo(() => buildAccountingReport(
     periodTransactions, rawEntries || [], rawProducts || [], startDate, endDate, !!colmado?.isAutonomous
@@ -335,6 +344,21 @@ export default function AccountingPage() {
     });
     setTimeout(() => {
       window.addEventListener('afterprint', () => setMonthlySummaryForPrint(null), { once: true });
+      window.print();
+    }, 400);
+  };
+
+  const handlePrintPaymentReport = () => {
+    if (!paymentReportPeriodValid || isTxLoading || !colmado) return;
+    setPaymentReportForPrint({
+      colmadoName: colmado.name,
+      colmadoAddress: colmado.address,
+      period: `${paymentReportStartDate} al ${paymentReportEndDate}`,
+      emittedAt: new Date().toLocaleString('es-DO'),
+      ...paymentReport,
+    });
+    setTimeout(() => {
+      window.addEventListener('afterprint', () => setPaymentReportForPrint(null), { once: true });
       window.print();
     }, 400);
   };
@@ -463,8 +487,9 @@ export default function AccountingPage() {
         @media print {
           @page { size: A4; margin: 12mm; }
           body * { visibility: hidden !important; }
-          .monthly-gerencial-report, .staff-audit-print, .monthly-gerencial-report *, .staff-audit-print * { visibility: visible !important; }
-          .monthly-gerencial-report, .staff-audit-print {
+          .monthly-gerencial-report, .staff-audit-print, .payment-sales-print,
+          .monthly-gerencial-report *, .staff-audit-print *, .payment-sales-print * { visibility: visible !important; }
+          .monthly-gerencial-report, .staff-audit-print, .payment-sales-print {
             display: block !important;
             position: relative !important;
             width: 100% !important;
@@ -479,9 +504,51 @@ export default function AccountingPage() {
             print-color-adjust: exact !important;
           }
           .monthly-gerencial-report .report-card { break-inside: avoid; page-break-inside: avoid; }
+          .payment-sales-print thead { display: table-header-group; }
+          .payment-sales-print tr { break-inside: avoid; page-break-inside: avoid; }
           .no-print { display: none !important; }
         }
       `}</style>
+
+      {paymentReportForPrint && (
+        <div className="payment-sales-print hidden">
+          <header className="border-b-2 border-primary pb-4 mb-5">
+            <h1 className="text-2xl font-black uppercase text-primary">{paymentReportForPrint.colmadoName}</h1>
+            <p className="text-xs">{paymentReportForPrint.colmadoAddress}</p>
+            <h2 className="text-lg font-black mt-3">Facturas cobradas con tarjeta y efectivo</h2>
+            <p className="text-xs">Período: {paymentReportForPrint.period} · Emitido: {paymentReportForPrint.emittedAt}</p>
+          </header>
+          <div className="grid grid-cols-3 gap-3 mb-5">
+            <div className="rounded-lg border p-3"><p className="text-[10px] uppercase font-bold">Efectivo</p><strong>{rd(paymentReportForPrint.totals.cash)}</strong></div>
+            <div className="rounded-lg border p-3"><p className="text-[10px] uppercase font-bold">Tarjeta</p><strong>{rd(paymentReportForPrint.totals.card)}</strong></div>
+            <div className="rounded-lg border border-primary p-3"><p className="text-[10px] uppercase font-bold">Total vendido</p><strong>{rd(paymentReportForPrint.totals.sales)}</strong></div>
+          </div>
+          <p className="text-xs mb-3">{paymentReportForPrint.totals.count} facturas · Saldo a crédito u otros medios: {rd(paymentReportForPrint.totals.other)}</p>
+          <table className="w-full border-collapse text-[9px]">
+            <thead><tr className="bg-slate-100">
+              <th className="border p-1.5 text-left">Fecha</th><th className="border p-1.5 text-left">Factura</th>
+              <th className="border p-1.5 text-left">Cliente / cajero</th><th className="border p-1.5 text-left">Método</th>
+              <th className="border p-1.5 text-right">Efectivo</th><th className="border p-1.5 text-right">Tarjeta</th><th className="border p-1.5 text-right">Total</th>
+            </tr></thead>
+            <tbody>{paymentReportForPrint.rows.map((row: any) => <tr key={row.id}>
+              <td className="border p-1.5 whitespace-nowrap">{row.date}</td>
+              <td className="border p-1.5 break-all">{row.id}</td>
+              <td className="border p-1.5">{row.customerName}<br /><span className="text-slate-500">{row.cashierName}</span></td>
+              <td className="border p-1.5">{row.paymentMethod}{row.otherAmount > 0 ? ' + crédito/otros' : ''}</td>
+              <td className="border p-1.5 text-right whitespace-nowrap">{rd(row.cashAmount)}</td>
+              <td className="border p-1.5 text-right whitespace-nowrap">{rd(row.cardAmount)}</td>
+              <td className="border p-1.5 text-right whitespace-nowrap font-bold">{rd(row.totalAmount)}</td>
+            </tr>)}</tbody>
+            <tfoot><tr className="font-black bg-slate-100">
+              <td colSpan={4} className="border p-2">TOTAL DEL PERÍODO</td>
+              <td className="border p-2 text-right">{rd(paymentReportForPrint.totals.cash)}</td>
+              <td className="border p-2 text-right">{rd(paymentReportForPrint.totals.card)}</td>
+              <td className="border p-2 text-right">{rd(paymentReportForPrint.totals.sales)}</td>
+            </tr></tfoot>
+          </table>
+          <p className="text-[9px] mt-4">Incluye ventas con cobros en efectivo o tarjeta, incluso pagos mixtos. Excluye facturas anuladas, fiado sin abono y abonos de deudas anteriores. El total vendido incluye el saldo a crédito u otros medios de estas mismas facturas.</p>
+        </div>
+      )}
 
       {/* REPORTE CONTABLE A4, listo para imprimir o guardar como PDF */}
       {monthlySummaryForPrint && (
@@ -718,7 +785,40 @@ export default function AccountingPage() {
             </DialogContent>
           </Dialog>
 
-          <Card className="border-none shadow-xl rounded-3xl bg-blue-600 text-white overflow-hidden relative group"><div className="absolute right-[-20px] top-[-20px] opacity-10 rotate-12 group-hover:scale-110 transition-transform duration-500"><CreditCard className="h-24 w-24" /></div><CardHeader className="pb-1 p-4"><CardTitle className="text-[10px] font-black uppercase tracking-widest opacity-80 text-white">Ventas Tarjeta</CardTitle></CardHeader><CardContent className="p-4 pt-0"><div className="text-xl font-black">RD${stats.cardSales.toLocaleString()}</div><p className="text-[9px] mt-1 opacity-70 font-bold uppercase text-white">Total en Banco</p></CardContent></Card>
+          <Dialog open={isPaymentReportOpen} onOpenChange={setIsPaymentReportOpen}>
+            <DialogTrigger asChild>
+              <button type="button" className="relative w-full text-left border-none shadow-xl rounded-3xl bg-blue-600 text-white overflow-hidden group cursor-pointer hover:scale-[1.02] transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700" onClick={() => { setPaymentReportStartDate(startDate); setPaymentReportEndDate(endDate); }} aria-label="Ver facturas cobradas con tarjeta y efectivo">
+                <div className="absolute right-[-20px] top-[-20px] opacity-10 rotate-12 group-hover:scale-110 transition-transform duration-500"><CreditCard className="h-24 w-24" /></div>
+                <div className="relative p-4"><p className="text-[10px] font-black uppercase tracking-widest opacity-80">Ventas Tarjeta</p><p className="text-xl font-black mt-1">{rd(stats.cardSales)}</p><p className="text-[9px] mt-1 opacity-80 font-bold uppercase">Ver facturas e imprimir</p></div>
+              </button>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-6xl max-h-[90vh] flex flex-col overflow-hidden">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-xl font-black"><CreditCard className="h-5 w-5 text-blue-600" /> Reporte de ventas con tarjeta y efectivo</DialogTitle>
+                <DialogDescription>Consulta las facturas cobradas en el rango seleccionado e imprime el detalle en A4 o guárdalo como PDF.</DialogDescription>
+              </DialogHeader>
+              <div className="flex flex-wrap items-end gap-3 border rounded-xl p-4 bg-slate-50">
+                <div className="space-y-1"><Label htmlFor="payment-report-from">Desde</Label><Input id="payment-report-from" type="date" value={paymentReportStartDate} onChange={event => setPaymentReportStartDate(event.target.value)} className="w-44 bg-white" /></div>
+                <div className="space-y-1"><Label htmlFor="payment-report-to">Hasta</Label><Input id="payment-report-to" type="date" value={paymentReportEndDate} onChange={event => setPaymentReportEndDate(event.target.value)} className="w-44 bg-white" /></div>
+                {!paymentReportPeriodValid && <p role="alert" className="text-sm text-destructive">Selecciona un rango de fechas válido.</p>}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
+                <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Efectivo</p><strong>{rd(paymentReport.totals.cash)}</strong></div>
+                <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Tarjeta</p><strong>{rd(paymentReport.totals.card)}</strong></div>
+                <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Crédito / otros</p><strong>{rd(paymentReport.totals.other)}</strong></div>
+                <div className="rounded-xl border border-blue-300 bg-blue-50 p-3"><p className="text-xs text-blue-700">Total vendido</p><strong>{rd(paymentReport.totals.sales)}</strong></div>
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto border rounded-xl">
+                <Table>
+                  <TableHeader><TableRow><TableHead>Fecha</TableHead><TableHead>Factura</TableHead><TableHead>Cliente / cajero</TableHead><TableHead>Método</TableHead><TableHead className="text-right">Efectivo</TableHead><TableHead className="text-right">Tarjeta</TableHead><TableHead className="text-right">Total</TableHead></TableRow></TableHeader>
+                  <TableBody>
+                    {isTxLoading ? <TableRow><TableCell colSpan={7} className="text-center py-10">Cargando facturas...</TableCell></TableRow> : paymentReport.rows.length ? paymentReport.rows.map(row => <TableRow key={row.id}><TableCell className="whitespace-nowrap text-xs">{row.date}</TableCell><TableCell className="text-xs max-w-40 break-all">{row.id}</TableCell><TableCell className="text-xs">{row.customerName}<br /><span className="text-muted-foreground">{row.cashierName}</span></TableCell><TableCell className="text-xs">{row.paymentMethod}{row.otherAmount > 0 ? ' + crédito/otros' : ''}</TableCell><TableCell className="text-right text-xs">{rd(row.cashAmount)}</TableCell><TableCell className="text-right text-xs">{rd(row.cardAmount)}</TableCell><TableCell className="text-right text-xs font-bold">{rd(row.totalAmount)}</TableCell></TableRow>) : <TableRow><TableCell colSpan={7} className="text-center py-10 text-muted-foreground">No hay facturas cobradas con tarjeta o efectivo en estas fechas.</TableCell></TableRow>}
+                  </TableBody>
+                </Table>
+              </div>
+              <DialogFooter className="items-center sm:justify-between gap-3"><span className="text-xs text-muted-foreground">{paymentReport.totals.count} facturas · Excluye anulaciones y abonos de fiado.</span><Button onClick={handlePrintPaymentReport} disabled={!paymentReportPeriodValid || isTxLoading || !colmado} className="gap-2"><Printer className="h-4 w-4" /> Imprimir / guardar PDF</Button></DialogFooter>
+            </DialogContent>
+          </Dialog>
 
           <Dialog open={isExpensesDetailOpen} onOpenChange={setIsExpensesDetailOpen}>
             <DialogTrigger asChild><Card className="border-none shadow-xl rounded-3xl bg-white border-l-8 border-l-orange-500 cursor-pointer hover:scale-[1.02] transition-all"><CardHeader className="pb-1 p-4"><div className="flex justify-between items-start"><CardTitle className="text-[10px] font-black uppercase tracking-widest text-orange-600">Gastos Op.</CardTitle><Badge variant="outline" className="text-[8px] font-black uppercase border-orange-200 text-orange-600">DETALLE</Badge></div></CardHeader><CardContent className="p-4 pt-0"><div className="text-xl font-black text-orange-600">RD${stats.totalOpEx.toLocaleString()}</div><p className="text-[9px] text-muted-foreground mt-1 font-bold">Consolidado (OpEx + Nómina)</p></CardContent></Card></DialogTrigger>
