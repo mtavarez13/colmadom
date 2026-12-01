@@ -87,7 +87,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import Image from "next/image";
 import { buildAccountingReport, reportDateKey } from '@/lib/accounting-report';
-import { buildPaymentSalesReport } from '@/lib/payment-sales-report';
+import { buildPaymentSalesReport, type PaymentMethodFilter } from '@/lib/payment-sales-report';
 
 export const dynamic = 'force-dynamic';
 
@@ -137,6 +137,7 @@ export default function AccountingPage() {
   const [isPaymentReportOpen, setIsPaymentReportOpen] = useState(false);
   const [paymentReportStartDate, setPaymentReportStartDate] = useState('');
   const [paymentReportEndDate, setPaymentReportEndDate] = useState('');
+  const [paymentReportMethod, setPaymentReportMethod] = useState<PaymentMethodFilter>('all');
   const [isInventoryInversionOpen, setIsInventoryInversionOpen] = useState(false);
   
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -239,9 +240,11 @@ export default function AccountingPage() {
     });
   }, [periodTransactions, searchTerm]);
 
-  const paymentReport = useMemo(() => buildPaymentSalesReport(rawTransactions || [], paymentReportStartDate, paymentReportEndDate),
-    [rawTransactions, paymentReportStartDate, paymentReportEndDate]);
+  const paymentReport = useMemo(() => buildPaymentSalesReport(rawTransactions || [], paymentReportStartDate, paymentReportEndDate, paymentReportMethod),
+    [rawTransactions, paymentReportStartDate, paymentReportEndDate, paymentReportMethod]);
   const paymentReportPeriodValid = !!paymentReportStartDate && !!paymentReportEndDate && paymentReportStartDate <= paymentReportEndDate;
+  const paymentReportMethodLabel = paymentReportMethod === 'cash' ? 'Efectivo' : paymentReportMethod === 'card' ? 'Tarjeta' : 'Efectivo y tarjeta';
+  const paymentReportColumns = paymentReportMethod === 'all' ? 7 : 5;
 
   const reportData = useMemo(() => buildAccountingReport(
     periodTransactions, rawEntries || [], rawProducts || [], startDate, endDate, !!colmado?.isAutonomous
@@ -354,6 +357,8 @@ export default function AccountingPage() {
       colmadoName: colmado.name,
       colmadoAddress: colmado.address,
       period: `${paymentReportStartDate} al ${paymentReportEndDate}`,
+      method: paymentReportMethod,
+      methodLabel: paymentReportMethodLabel,
       emittedAt: new Date().toLocaleString('es-DO'),
       ...paymentReport,
     });
@@ -515,44 +520,43 @@ export default function AccountingPage() {
           <header className="border-b-2 border-primary pb-4 mb-5">
             <h1 className="text-2xl font-black uppercase text-primary">{paymentReportForPrint.colmadoName}</h1>
             <p className="text-xs">{paymentReportForPrint.colmadoAddress}</p>
-            <h2 className="text-lg font-black mt-3">Facturas cobradas con tarjeta y efectivo</h2>
-            <p className="text-xs">Período: {paymentReportForPrint.period} · Emitido: {paymentReportForPrint.emittedAt}</p>
+            <h2 className="text-lg font-black mt-3">Facturas cobradas: {paymentReportForPrint.methodLabel}</h2>
+            <p className="text-xs">Período: {paymentReportForPrint.period} · Medio de pago: {paymentReportForPrint.methodLabel} · Emitido: {paymentReportForPrint.emittedAt}</p>
           </header>
-          <div className="grid grid-cols-3 gap-3 mb-5">
-            <div className="rounded-lg border p-3"><p className="text-[10px] uppercase font-bold">Efectivo</p><strong>{rd(paymentReportForPrint.totals.cash)}</strong></div>
-            <div className="rounded-lg border p-3"><p className="text-[10px] uppercase font-bold">Tarjeta</p><strong>{rd(paymentReportForPrint.totals.card)}</strong></div>
-            <div className="rounded-lg border border-primary p-3"><p className="text-[10px] uppercase font-bold">Total vendido</p><strong>{rd(paymentReportForPrint.totals.sales)}</strong></div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-5">
+            {(paymentReportForPrint.method === 'all' || paymentReportForPrint.method === 'cash') && <div className="rounded-lg border p-3"><p className="text-[10px] uppercase font-bold">Efectivo</p><strong>{rd(paymentReportForPrint.totals.cash)}</strong></div>}
+            {(paymentReportForPrint.method === 'all' || paymentReportForPrint.method === 'card') && <div className="rounded-lg border p-3"><p className="text-[10px] uppercase font-bold">Tarjeta</p><strong>{rd(paymentReportForPrint.totals.card)}</strong></div>}
+            <div className="rounded-lg border border-primary p-3"><p className="text-[10px] uppercase font-bold">{paymentReportForPrint.method === 'all' ? 'Total facturado' : 'Total cobrado'}</p><strong>{rd(paymentReportForPrint.totals.sales)}</strong></div>
           </div>
-          <p className="text-xs mb-3">{paymentReportForPrint.totals.count} facturas · Saldo a crédito u otros medios: {rd(paymentReportForPrint.totals.other)}</p>
+          <p className="text-xs mb-3">{paymentReportForPrint.totals.count} facturas{paymentReportForPrint.method === 'all' ? ` · Saldo a crédito u otros medios: ${rd(paymentReportForPrint.totals.other)}` : ''}</p>
           <table className="w-full border-collapse text-[9px]">
             <thead><tr className="bg-slate-100">
               <th className="border p-1.5 text-left">Fecha</th><th className="border p-1.5 text-left">Factura</th>
               <th className="border p-1.5 text-left">Cliente / cajero</th><th className="border p-1.5 text-left">Método</th>
-              <th className="border p-1.5 text-right">Efectivo</th><th className="border p-1.5 text-right">Tarjeta</th><th className="border p-1.5 text-right">Total</th>
+              {paymentReportForPrint.method === 'all' && <><th className="border p-1.5 text-right">Efectivo</th><th className="border p-1.5 text-right">Tarjeta</th></>}
+              <th className="border p-1.5 text-right">{paymentReportForPrint.method === 'all' ? 'Facturado' : `Cobrado en ${paymentReportForPrint.methodLabel.toLowerCase()}`}</th>
             </tr></thead>
             {paymentReportForPrint.rows.map((row: any) => <tbody key={row.id}>
               <tr>
                 <td className="border p-1.5 whitespace-nowrap">{row.date}</td>
                 <td className="border p-1.5 break-all">{row.id}</td>
                 <td className="border p-1.5">{row.customerName}<br /><span className="text-slate-500">{row.cashierName}</span></td>
-                <td className="border p-1.5">{row.paymentMethod}{row.otherAmount > 0 ? ' + crédito/otros' : ''}</td>
-                <td className="border p-1.5 text-right whitespace-nowrap">{rd(row.cashAmount)}</td>
-                <td className="border p-1.5 text-right whitespace-nowrap">{rd(row.cardAmount)}</td>
-                <td className="border p-1.5 text-right whitespace-nowrap font-bold">{rd(row.totalAmount)}</td>
+                <td className="border p-1.5">{row.paymentMethod}{paymentReportForPrint.method === 'all' && row.otherAmount > 0 ? ' + crédito/otros' : ''}</td>
+                {paymentReportForPrint.method === 'all' && <><td className="border p-1.5 text-right whitespace-nowrap">{rd(row.cashAmount)}</td><td className="border p-1.5 text-right whitespace-nowrap">{rd(row.cardAmount)}</td></>}
+                <td className="border p-1.5 text-right whitespace-nowrap font-bold">{rd(paymentReportForPrint.method === 'cash' ? row.cashAmount : paymentReportForPrint.method === 'card' ? row.cardAmount : row.totalAmount)}</td>
               </tr>
-              <tr><td colSpan={7} className="border p-2 bg-blue-50/40">
-                <strong>Artículos de la factura{row.cardAmount > 0 ? ' con pago de tarjeta' : ''}:</strong>
+              <tr><td colSpan={paymentReportForPrint.method === 'all' ? 7 : 5} className="border p-2 bg-blue-50/40">
+                <strong>Artículos de la factura:</strong>
                 {row.items.length ? <ul className="grid grid-cols-2 gap-x-4 mt-1">{row.items.map((item: any, index: number) => <li key={index} className="flex justify-between gap-2 border-b border-slate-100 py-0.5"><span>{item.name} · {item.quantity ?? '—'} {item.unitType}</span><span>{item.lineTotal === null ? 'Sin importe' : rd(item.lineTotal)}</span></li>)}</ul> : <span className="ml-1">Esta factura no tiene artículos guardados.</span>}
               </td></tr>
             </tbody>)}
             <tfoot><tr className="font-black bg-slate-100">
               <td colSpan={4} className="border p-2">TOTAL DEL PERÍODO</td>
-              <td className="border p-2 text-right">{rd(paymentReportForPrint.totals.cash)}</td>
-              <td className="border p-2 text-right">{rd(paymentReportForPrint.totals.card)}</td>
+              {paymentReportForPrint.method === 'all' && <><td className="border p-2 text-right">{rd(paymentReportForPrint.totals.cash)}</td><td className="border p-2 text-right">{rd(paymentReportForPrint.totals.card)}</td></>}
               <td className="border p-2 text-right">{rd(paymentReportForPrint.totals.sales)}</td>
             </tr></tfoot>
           </table>
-          <p className="text-[9px] mt-4">Incluye ventas con cobros en efectivo o tarjeta, incluso pagos mixtos. Excluye facturas anuladas, fiado sin abono y abonos de deudas anteriores. El total vendido incluye el saldo a crédito u otros medios de estas mismas facturas. Los artículos corresponden a la factura completa; en pagos mixtos no se asigna cada artículo a un medio de pago.</p>
+          <p className="text-[9px] mt-4">Incluye facturas con cobro en {paymentReportForPrint.methodLabel.toLowerCase()}, incluso pagos mixtos. Excluye facturas anuladas, fiado sin abono y abonos de deudas anteriores. {paymentReportForPrint.method === 'all' ? 'El total facturado incluye el saldo a crédito u otros medios de estas mismas facturas. ' : 'El total cobrado suma únicamente el medio seleccionado. '}Los artículos corresponden a la factura completa; en pagos mixtos no se asigna cada artículo a un medio de pago.</p>
         </div>
       )}
 
@@ -801,34 +805,35 @@ export default function AccountingPage() {
             <DialogContent className="sm:max-w-6xl max-h-[90vh] flex flex-col overflow-hidden">
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2 text-xl font-black"><CreditCard className="h-5 w-5 text-blue-600" /> Reporte de ventas con tarjeta y efectivo</DialogTitle>
-                <DialogDescription>Consulta las facturas cobradas en el rango seleccionado e imprime el detalle en A4 o guárdalo como PDF.</DialogDescription>
+                <DialogDescription>Filtra las facturas por fecha y medio de pago; imprime el mismo detalle en A4 o guárdalo como PDF.</DialogDescription>
               </DialogHeader>
               <div className="flex flex-wrap items-end gap-3 border rounded-xl p-4 bg-slate-50">
                 <div className="space-y-1"><Label htmlFor="payment-report-from">Desde</Label><Input id="payment-report-from" type="date" value={paymentReportStartDate} onChange={event => setPaymentReportStartDate(event.target.value)} className="w-44 bg-white" /></div>
                 <div className="space-y-1"><Label htmlFor="payment-report-to">Hasta</Label><Input id="payment-report-to" type="date" value={paymentReportEndDate} onChange={event => setPaymentReportEndDate(event.target.value)} className="w-44 bg-white" /></div>
+                <div className="space-y-1"><Label htmlFor="payment-report-method">Medio de pago</Label><select id="payment-report-method" value={paymentReportMethod} onChange={event => setPaymentReportMethod(event.target.value as PaymentMethodFilter)} className="flex h-10 w-48 rounded-md border border-input bg-white px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><option value="all">Efectivo y tarjeta</option><option value="cash">Solo efectivo</option><option value="card">Solo tarjeta</option></select></div>
                 {!paymentReportPeriodValid && <p role="alert" className="text-sm text-destructive">Selecciona un rango de fechas válido.</p>}
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
-                <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Efectivo</p><strong>{rd(paymentReport.totals.cash)}</strong></div>
-                <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Tarjeta</p><strong>{rd(paymentReport.totals.card)}</strong></div>
-                <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Crédito / otros</p><strong>{rd(paymentReport.totals.other)}</strong></div>
-                <div className="rounded-xl border border-blue-300 bg-blue-50 p-3"><p className="text-xs text-blue-700">Total vendido</p><strong>{rd(paymentReport.totals.sales)}</strong></div>
+                {(paymentReportMethod === 'all' || paymentReportMethod === 'cash') && <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Efectivo</p><strong>{rd(paymentReport.totals.cash)}</strong></div>}
+                {(paymentReportMethod === 'all' || paymentReportMethod === 'card') && <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Tarjeta</p><strong>{rd(paymentReport.totals.card)}</strong></div>}
+                {paymentReportMethod === 'all' && <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Crédito / otros</p><strong>{rd(paymentReport.totals.other)}</strong></div>}
+                <div className="rounded-xl border border-blue-300 bg-blue-50 p-3"><p className="text-xs text-blue-700">{paymentReportMethod === 'all' ? 'Total facturado' : 'Total cobrado'}</p><strong>{rd(paymentReport.totals.sales)}</strong></div>
               </div>
               <div className="min-h-0 flex-1 overflow-auto border rounded-xl">
                 <Table>
-                  <TableHeader><TableRow><TableHead>Fecha</TableHead><TableHead>Factura</TableHead><TableHead>Cliente / cajero</TableHead><TableHead>Método</TableHead><TableHead className="text-right">Efectivo</TableHead><TableHead className="text-right">Tarjeta</TableHead><TableHead className="text-right">Total</TableHead></TableRow></TableHeader>
+                  <TableHeader><TableRow><TableHead>Fecha</TableHead><TableHead>Factura</TableHead><TableHead>Cliente / cajero</TableHead><TableHead>Método</TableHead>{paymentReportMethod === 'all' && <><TableHead className="text-right">Efectivo</TableHead><TableHead className="text-right">Tarjeta</TableHead></>}<TableHead className="text-right">{paymentReportMethod === 'all' ? 'Facturado' : `Cobrado en ${paymentReportMethodLabel.toLowerCase()}`}</TableHead></TableRow></TableHeader>
                   <TableBody>
-                    {isTxLoading ? <TableRow><TableCell colSpan={7} className="text-center py-10">Cargando facturas...</TableCell></TableRow> : paymentReport.rows.length ? paymentReport.rows.map(row => <Fragment key={row.id}>
-                      <TableRow><TableCell className="whitespace-nowrap text-xs">{row.date}</TableCell><TableCell className="text-xs max-w-40 break-all">{row.id}</TableCell><TableCell className="text-xs">{row.customerName}<br /><span className="text-muted-foreground">{row.cashierName}</span></TableCell><TableCell className="text-xs">{row.paymentMethod}{row.otherAmount > 0 ? ' + crédito/otros' : ''}</TableCell><TableCell className="text-right text-xs">{rd(row.cashAmount)}</TableCell><TableCell className="text-right text-xs">{rd(row.cardAmount)}</TableCell><TableCell className="text-right text-xs font-bold">{rd(row.totalAmount)}</TableCell></TableRow>
-                      <TableRow className="bg-blue-50/40"><TableCell colSpan={7} className="py-2 px-4">
-                        <p className="text-xs font-bold text-blue-800">Artículos de la factura{row.cardAmount > 0 ? ' con pago de tarjeta' : ''}</p>
+                    {isTxLoading ? <TableRow><TableCell colSpan={paymentReportColumns} className="text-center py-10">Cargando facturas...</TableCell></TableRow> : paymentReport.rows.length ? paymentReport.rows.map(row => <Fragment key={row.id}>
+                      <TableRow><TableCell className="whitespace-nowrap text-xs">{row.date}</TableCell><TableCell className="text-xs max-w-40 break-all">{row.id}</TableCell><TableCell className="text-xs">{row.customerName}<br /><span className="text-muted-foreground">{row.cashierName}</span></TableCell><TableCell className="text-xs">{row.paymentMethod}{paymentReportMethod === 'all' && row.otherAmount > 0 ? ' + crédito/otros' : ''}</TableCell>{paymentReportMethod === 'all' && <><TableCell className="text-right text-xs">{rd(row.cashAmount)}</TableCell><TableCell className="text-right text-xs">{rd(row.cardAmount)}</TableCell></>}<TableCell className="text-right text-xs font-bold">{rd(paymentReportMethod === 'cash' ? row.cashAmount : paymentReportMethod === 'card' ? row.cardAmount : row.totalAmount)}</TableCell></TableRow>
+                      <TableRow className="bg-blue-50/40"><TableCell colSpan={paymentReportColumns} className="py-2 px-4">
+                        <p className="text-xs font-bold text-blue-800">Artículos de la factura</p>
                         {row.items.length ? <ul className="mt-1 grid gap-x-5 sm:grid-cols-2">{row.items.map((item, index) => <li key={index} className="flex justify-between gap-3 border-b border-blue-100 py-1 text-xs"><span>{item.name} · {item.quantity ?? '—'} {item.unitType}</span><span className="shrink-0 font-semibold">{item.lineTotal === null ? 'Sin importe' : rd(item.lineTotal)}</span></li>)}</ul> : <p className="text-xs text-muted-foreground mt-1">Esta factura no tiene artículos guardados.</p>}
                       </TableCell></TableRow>
-                    </Fragment>) : <TableRow><TableCell colSpan={7} className="text-center py-10 text-muted-foreground">No hay facturas cobradas con tarjeta o efectivo en estas fechas.</TableCell></TableRow>}
+                    </Fragment>) : <TableRow><TableCell colSpan={paymentReportColumns} className="text-center py-10 text-muted-foreground">No hay facturas cobradas en {paymentReportMethodLabel.toLowerCase()} en estas fechas.</TableCell></TableRow>}
                   </TableBody>
                 </Table>
               </div>
-              <DialogFooter className="items-center sm:justify-between gap-3"><span className="text-xs text-muted-foreground">{paymentReport.totals.count} facturas · Los artículos de pagos mixtos corresponden a la factura completa.</span><Button onClick={handlePrintPaymentReport} disabled={!paymentReportPeriodValid || isTxLoading || !colmado} className="gap-2"><Printer className="h-4 w-4" /> Imprimir / guardar PDF</Button></DialogFooter>
+              <DialogFooter className="items-center sm:justify-between gap-3"><span className="text-xs text-muted-foreground">{paymentReport.totals.count} facturas · En pagos mixtos, los artículos corresponden a la factura completa y el total cobrado al medio seleccionado.</span><Button onClick={handlePrintPaymentReport} disabled={!paymentReportPeriodValid || isTxLoading || !colmado} className="gap-2"><Printer className="h-4 w-4" /> Imprimir / guardar PDF</Button></DialogFooter>
             </DialogContent>
           </Dialog>
 

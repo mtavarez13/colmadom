@@ -42,3 +42,20 @@ test('conserva los artículos de facturas con tarjeta, incluso pagos mixtos', ()
   assert.deepEqual(report.rows[2].items, []);
   assert.equal(report.totals.card, 125);
 });
+
+test('filtra por medio de pago y suma solo el importe cobrado por el medio elegido', () => {
+  const sales = [
+    { id: 'cash', transactionType: 'Sale', createdAt: '2026-11-01', totalAmount: 100, paymentMethod: 'Efectivo', items: [{ name: 'Pan', quantity: 2, price: 50 }] },
+    { id: 'card', transactionType: 'Sale', createdAt: '2026-11-02', totalAmount: 50, paymentMethod: 'Tarjeta', items: [{ name: 'Leche', quantity: 1, price: 50 }] },
+    { id: 'mixed', transactionType: 'Sale', createdAt: '2026-11-03', totalAmount: 80, paymentMethod: 'Mixto', cashAmount: 30, cardAmount: 50, items: [{ name: 'Arroz', quantity: 1, price: 80 }] },
+  ];
+  const cash = buildPaymentSalesReport(sales, '2026-11-01', '2026-11-30', 'cash');
+  const card = buildPaymentSalesReport(sales, '2026-11-01', '2026-11-30', 'card');
+
+  assert.deepEqual(cash.rows.map(row => row.id), ['cash', 'mixed']);
+  assert.deepEqual(cash.totals, { cash: 130, card: 0, other: 0, sales: 130, count: 2 });
+  assert.deepEqual(card.rows.map(row => row.id), ['card', 'mixed']);
+  assert.deepEqual(card.totals, { cash: 0, card: 100, other: 0, sales: 100, count: 2 });
+  assert.equal(cash.rows[1].items[0].name, 'Arroz');
+  assert.equal(card.rows[1].items[0].name, 'Arroz');
+});

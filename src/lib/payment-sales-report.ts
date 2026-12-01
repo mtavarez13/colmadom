@@ -1,6 +1,7 @@
 import { reportDateKey } from './accounting-report';
 
 export type PaymentSaleItem = { name: string; quantity: number | null; unitType: string; lineTotal: number | null };
+export type PaymentMethodFilter = 'all' | 'cash' | 'card';
 export type PaymentSaleRow = {
   id: string; date: string; customerName: string; cashierName: string; paymentMethod: string;
   cashAmount: number; cardAmount: number; otherAmount: number; totalAmount: number; items: PaymentSaleItem[];
@@ -17,7 +18,7 @@ const itemAmount = (value: unknown): number | null => {
   return Number.isFinite(number) && number >= 0 ? Math.round(number * 100) / 100 : null;
 };
 
-export function buildPaymentSalesReport(transactions: any[], startDate: string, endDate: string) {
+export function buildPaymentSalesReport(transactions: any[], startDate: string, endDate: string, method: PaymentMethodFilter = 'all') {
   const rows: PaymentSaleRow[] = !startDate || !endDate || startDate > endDate ? [] : transactions.flatMap((tx): PaymentSaleRow[] => {
     const date = reportDateKey(tx.createdAt);
     if (tx.isAnnulled || !SALE_TYPES.has(String(tx.transactionType || '')) || date < startDate || date > endDate) return [];
@@ -25,7 +26,7 @@ export function buildPaymentSalesReport(transactions: any[], startDate: string, 
     const totalCents = amount(tx.totalAmount);
     const cashCents = amount(tx.cashAmount ?? (['Efectivo', 'Cash'].includes(tx.paymentMethod) ? tx.totalAmount : 0));
     const cardCents = amount(tx.cardAmount ?? (['Tarjeta', 'Card'].includes(tx.paymentMethod) ? tx.totalAmount : 0));
-    if (cashCents === 0 && cardCents === 0) return [];
+    if (method === 'cash' ? cashCents === 0 : method === 'card' ? cardCents === 0 : cashCents === 0 && cardCents === 0) return [];
 
     const items: PaymentSaleItem[] = Array.isArray(tx.items) ? tx.items.map((item: any) => {
       const rawQuantity = Number(item.quantity ?? item.qty);
@@ -55,10 +56,10 @@ export function buildPaymentSalesReport(transactions: any[], startDate: string, 
   });
 
   const totals = rows.reduce((sum, row) => ({
-    cash: sum.cash + Math.round(row.cashAmount * 100),
-    card: sum.card + Math.round(row.cardAmount * 100),
-    other: sum.other + Math.round(row.otherAmount * 100),
-    sales: sum.sales + Math.round(row.totalAmount * 100),
+    cash: sum.cash + (method === 'card' ? 0 : Math.round(row.cashAmount * 100)),
+    card: sum.card + (method === 'cash' ? 0 : Math.round(row.cardAmount * 100)),
+    other: sum.other + (method === 'all' ? Math.round(row.otherAmount * 100) : 0),
+    sales: sum.sales + Math.round((method === 'cash' ? row.cashAmount : method === 'card' ? row.cardAmount : row.totalAmount) * 100),
   }), { cash: 0, card: 0, other: 0, sales: 0 });
 
   return {
