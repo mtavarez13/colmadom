@@ -9,8 +9,20 @@ export function reportDateKey(value: any): string {
   const date = typeof value?.toDate === 'function' ? value.toDate()
     : typeof value?.seconds === 'number' ? new Date(value.seconds * 1000)
     : new Date(value);
-  return date && !Number.isNaN(date.getTime())
-    ? [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-') : '';
+  if (!date || Number.isNaN(date.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Santo_Domingo', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: string) => parts.find(item => item.type === type)?.value || '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+// Firestore stores sale timestamps as ISO strings. Keep the server query slightly
+// wider than the business day, then apply reportDateKey to each returned document.
+export function reportDateRangeBounds(startDate: string, endDate: string) {
+  const dayAfterEnd = new Date(`${endDate}T00:00:00Z`);
+  dayAfterEnd.setUTCDate(dayAfterEnd.getUTCDate() + 2);
+  return { from: `${startDate}T00:00:00Z`, until: dayAfterEnd.toISOString() };
 }
 
 const saleTypes = new Set(['Sale', 'BarSale', 'OrderDelivery']);

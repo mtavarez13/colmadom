@@ -75,7 +75,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useUser, useFirestore, useDoc, useCollection, useMemoFirebase } from "@/firebase";
-import { doc, collection, query, where, orderBy, increment, getDocs } from "firebase/firestore";
+import { doc, collection, query, where, orderBy, limit, increment, getDocs } from "firebase/firestore";
 import { updateDocumentNonBlocking, deleteDocumentNonBlocking, setDocumentNonBlocking } from "@/firebase/non-blocking-updates";
 import * as XLSX from 'xlsx';
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
@@ -86,8 +86,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import Image from "next/image";
-import { buildAccountingReport, reportDateKey } from '@/lib/accounting-report';
-import { buildPaymentSalesReport, firstPaymentSaleDate, type PaymentMethodFilter } from '@/lib/payment-sales-report';
+import { buildAccountingReport, reportDateKey, reportDateRangeBounds } from '@/lib/accounting-report';
+import { buildPaymentSalesReport, type PaymentMethodFilter } from '@/lib/payment-sales-report';
 
 export const dynamic = 'force-dynamic';
 
@@ -156,8 +156,8 @@ export default function AccountingPage() {
     const today = new Date();
     const lastWeek = new Date();
     lastWeek.setDate(lastWeek.getDate() - 7);
-    setStartDate(lastWeek.toISOString().split('T')[0]);
-    setEndDate(today.toISOString().split('T')[0]);
+    setStartDate(reportDateKey(lastWeek));
+    setEndDate(reportDateKey(today));
   }, []);
 
   const isSuperAdmin = (emailAddr: string | null) => 
@@ -186,15 +186,29 @@ export default function AccountingPage() {
   );
 
   const transactionsQuery = useMemoFirebase(() => {
-    if (!profile?.colmadoId) return null;
+    if (!profile?.colmadoId || !startDate || !endDate || startDate > endDate) return null;
+    const { from, until } = reportDateRangeBounds(startDate, endDate);
     return query(
       collection(db, "colmados", profile.colmadoId, "transactions"),
+      where("createdAt", ">=", from),
+      where("createdAt", "<", until),
       orderBy("createdAt", "desc")
     );
-  }, [db, profile?.colmadoId]);
+  }, [db, profile?.colmadoId, startDate, endDate]);
 
-  const { data: rawTransactions, isLoading: isTxLoading } = useCollection(transactionsQuery);
-  const firstRecordedPaymentDate = useMemo(() => firstPaymentSaleDate(rawTransactions || []), [rawTransactions]);
+  const { data: rawTransactions, isLoading: isTxLoading, error: transactionsError } = useCollection(transactionsQuery);
+  const firstTransactionQuery = useMemoFirebase(() => profile?.colmadoId
+    ? query(collection(db, "colmados", profile.colmadoId, "transactions"), orderBy("createdAt", "asc"), limit(1))
+    : null, [db, profile?.colmadoId]);
+  const { data: firstTransactions, isLoading: isFirstTransactionLoading } = useCollection(firstTransactionQuery);
+  const firstRecordedPaymentDate = reportDateKey(firstTransactions?.[0]?.createdAt);
+  const paymentTransactionsQuery = useMemoFirebase(() => {
+    if (!isPaymentReportOpen || !profile?.colmadoId || !paymentReportStartDate || !paymentReportEndDate || paymentReportStartDate > paymentReportEndDate) return null;
+    const { from, until } = reportDateRangeBounds(paymentReportStartDate, paymentReportEndDate);
+    return query(collection(db, "colmados", profile.colmadoId, "transactions"),
+      where("createdAt", ">=", from), where("createdAt", "<", until), orderBy("createdAt", "desc"));
+  }, [db, profile?.colmadoId, isPaymentReportOpen, paymentReportStartDate, paymentReportEndDate]);
+  const { data: paymentTransactions, isLoading: isPaymentTxLoading, error: paymentTransactionsError } = useCollection(paymentTransactionsQuery);
 
   const entriesQuery = useMemoFirebase(() => {
     if (!profile?.colmadoId) return null;
@@ -230,6 +244,9 @@ export default function AccountingPage() {
       return txDate >= startDate && txDate <= endDate;
     });
   }, [rawTransactions, startDate, endDate]);
+  const hasPaymentSalesInPeriod = periodTransactions.some(tx => !tx.isAnnulled &&
+    ['Sale', 'BarSale', 'OrderDelivery'].includes(String(tx.transactionType || '')) &&
+    (Number(tx.cashAmount) > 0 || Number(tx.cardAmount) > 0 || ['Efectivo', 'Cash', 'Tarjeta', 'Card'].includes(tx.paymentMethod)));
 
   const filteredTransactions = useMemo(() => {
     return periodTransactions.filter(tx => {
@@ -241,8 +258,9 @@ export default function AccountingPage() {
     });
   }, [periodTransactions, searchTerm]);
 
-  const paymentReport = useMemo(() => buildPaymentSalesReport(rawTransactions || [], paymentReportStartDate, paymentReportEndDate, paymentReportMethod),
-    [rawTransactions, paymentReportStartDate, paymentReportEndDate, paymentReportMethod]);
+  const paymentReport = useMemo(() => buildPaymentSalesReport(paymentTransactions || [], paymentReportStartDate, paymentReportEndDate, paymentReportMethod),
+    [paymentTransactions, paymentReportStartDate, paymentReportEndDate, paymentReportMethod]);
+  const paymentReportPending = isPaymentTxLoading || (isPaymentReportOpen && !!paymentTransactionsQuery && !paymentTransactions && !paymentTransactionsError);
   const paymentReportPeriodValid = !!paymentReportStartDate && !!paymentReportEndDate && paymentReportStartDate <= paymentReportEndDate;
   const paymentReportMethodLabel = paymentReportMethod === 'cash' ? 'Efectivo' : paymentReportMethod === 'card' ? 'Tarjeta' : 'Efectivo y tarjeta';
   const paymentReportColumns = paymentReportMethod === 'all' ? 7 : 5;
@@ -353,7 +371,7 @@ export default function AccountingPage() {
   };
 
   const handlePrintPaymentReport = () => {
-    if (!paymentReportPeriodValid || isTxLoading || !colmado) return;
+    if (!paymentReportPeriodValid || paymentReportPending || paymentTransactionsError || !colmado) return;
     setPaymentReportForPrint({
       colmadoName: colmado.name,
       colmadoAddress: colmado.address,
@@ -749,6 +767,9 @@ export default function AccountingPage() {
         </div>
       </div>
 
+      {(isTxLoading || (startDate && endDate && !rawTransactions && !transactionsError)) && <Alert className="no-print border-blue-200 bg-blue-50"><Loader2 className="h-4 w-4 animate-spin" /><AlertTitle>Cargando ventas del período</AlertTitle><AlertDescription>Consultando los movimientos entre {startDate} y {endDate}.</AlertDescription></Alert>}
+      {transactionsError && <Alert variant="destructive" className="no-print"><AlertTriangle className="h-4 w-4" /><AlertTitle>No se pudieron cargar las ventas</AlertTitle><AlertDescription>Revisa la conexión y vuelve a abrir el módulo. Los importes en cero no representan un cierre confirmado.</AlertDescription></Alert>}
+
       <Card className="no-print border-emerald-200 bg-emerald-50/40 rounded-2xl">
         <CardContent className="p-5">
           <div className="flex flex-wrap justify-between gap-3 font-bold"><span>Participación de empleados en beneficio neto</span><span>Base: {rd(profitSharing.base)} · Reparto: {rd(profitSharing.totalAmount)} · Restante: {rd(profitSharing.remaining)}</span></div>
@@ -763,7 +784,7 @@ export default function AccountingPage() {
               <Card className="border-none shadow-xl rounded-3xl bg-primary text-white overflow-hidden relative group cursor-pointer hover:scale-[1.02] transition-all">
                 <div className="absolute right-[-20px] top-[-20px] opacity-10 rotate-12 group-hover:scale-110 transition-transform duration-500"><TrendingUpIcon className="h-24 w-24" /></div>
                 <CardHeader className="pb-1 p-4"><div className="flex justify-between items-start"><CardTitle className="text-[10px] font-black uppercase tracking-widest opacity-80 text-white">Ventas Netas</CardTitle><Badge variant="secondary" className="bg-white/20 text-white border-none text-[8px] font-black uppercase px-1.5">DETALLE</Badge></div></CardHeader>
-                <CardContent className="p-4 pt-0"><div className="text-xl font-black">RD${stats.sales.toLocaleString()}</div><p className="text-[9px] mt-1 opacity-70 font-bold uppercase text-white">{stats.count} trxs</p></CardContent>
+                <CardContent className="p-4 pt-0"><div className="text-xl font-black">{isTxLoading || !rawTransactions ? 'Cargando…' : rd(stats.sales)}</div><p className="text-[9px] mt-1 opacity-70 font-bold uppercase text-white">{stats.count} trxs</p></CardContent>
               </Card>
             </DialogTrigger>
             <DialogContent className="sm:max-w-5xl max-h-[90vh] flex flex-col p-0 overflow-hidden rounded-[2.5rem] border-none shadow-2xl">
@@ -798,9 +819,9 @@ export default function AccountingPage() {
 
           <Dialog open={isPaymentReportOpen} onOpenChange={setIsPaymentReportOpen}>
             <DialogTrigger asChild>
-              <button type="button" disabled={isTxLoading} className="relative w-full text-left border-none shadow-xl rounded-3xl bg-blue-600 text-white overflow-hidden group cursor-pointer hover:scale-[1.02] transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-60 disabled:cursor-wait" onClick={() => { setPaymentReportStartDate(firstRecordedPaymentDate || startDate); setPaymentReportEndDate(reportDateKey(new Date())); }} aria-label="Ver facturas cobradas con tarjeta y efectivo">
+              <button type="button" disabled={isTxLoading || isFirstTransactionLoading} className="relative w-full text-left border-none shadow-xl rounded-3xl bg-blue-600 text-white overflow-hidden group cursor-pointer hover:scale-[1.02] transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-60 disabled:cursor-wait" onClick={() => { setPaymentReportStartDate(hasPaymentSalesInPeriod ? startDate : firstRecordedPaymentDate || startDate); setPaymentReportEndDate(hasPaymentSalesInPeriod ? endDate : reportDateKey(new Date())); }} aria-label="Ver facturas cobradas con tarjeta y efectivo">
                 <div className="absolute right-[-20px] top-[-20px] opacity-10 rotate-12 group-hover:scale-110 transition-transform duration-500"><CreditCard className="h-24 w-24" /></div>
-                <div className="relative p-4"><p className="text-[10px] font-black uppercase tracking-widest opacity-80">Ventas Tarjeta · período seleccionado</p><p className="text-xl font-black mt-1">{rd(stats.cardSales)}</p><p className="text-[9px] mt-1 opacity-80 font-bold uppercase">Abrir historial de efectivo y tarjeta</p></div>
+                <div className="relative p-4"><p className="text-[10px] font-black uppercase tracking-widest opacity-80">Ventas Tarjeta · período seleccionado</p><p className="text-xl font-black mt-1">{isTxLoading || !rawTransactions ? 'Cargando…' : rd(stats.cardSales)}</p><p className="text-[9px] mt-1 opacity-80 font-bold uppercase">Ver facturas de efectivo y tarjeta</p></div>
               </button>
             </DialogTrigger>
             <DialogContent className="sm:max-w-6xl max-h-[90vh] flex flex-col overflow-hidden">
@@ -814,17 +835,18 @@ export default function AccountingPage() {
                 <div className="space-y-1"><Label htmlFor="payment-report-method">Medio de pago</Label><select id="payment-report-method" value={paymentReportMethod} onChange={event => setPaymentReportMethod(event.target.value as PaymentMethodFilter)} className="flex h-10 w-48 rounded-md border border-input bg-white px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><option value="all">Efectivo y tarjeta</option><option value="cash">Solo efectivo</option><option value="card">Solo tarjeta</option></select></div>
                 {!paymentReportPeriodValid && <p role="alert" className="text-sm text-destructive">Selecciona un rango de fechas válido.</p>}
               </div>
+              {paymentTransactionsError && <p role="alert" className="text-sm text-destructive">No se pudieron cargar las facturas de este período. Revisa la conexión e inténtalo de nuevo.</p>}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
-                {(paymentReportMethod === 'all' || paymentReportMethod === 'cash') && <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Efectivo</p><strong>{rd(paymentReport.totals.cash)}</strong></div>}
-                {(paymentReportMethod === 'all' || paymentReportMethod === 'card') && <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Tarjeta</p><strong>{rd(paymentReport.totals.card)}</strong></div>}
-                {paymentReportMethod === 'all' && <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Crédito / otros</p><strong>{rd(paymentReport.totals.other)}</strong></div>}
-                <div className="rounded-xl border border-blue-300 bg-blue-50 p-3"><p className="text-xs text-blue-700">{paymentReportMethod === 'all' ? 'Total facturado' : 'Total cobrado'}</p><strong>{rd(paymentReport.totals.sales)}</strong></div>
+                {(paymentReportMethod === 'all' || paymentReportMethod === 'cash') && <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Efectivo</p><strong>{paymentReportPending ? 'Cargando…' : rd(paymentReport.totals.cash)}</strong></div>}
+                {(paymentReportMethod === 'all' || paymentReportMethod === 'card') && <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Tarjeta</p><strong>{paymentReportPending ? 'Cargando…' : rd(paymentReport.totals.card)}</strong></div>}
+                {paymentReportMethod === 'all' && <div className="rounded-xl border p-3"><p className="text-xs text-muted-foreground">Crédito / otros</p><strong>{paymentReportPending ? 'Cargando…' : rd(paymentReport.totals.other)}</strong></div>}
+                <div className="rounded-xl border border-blue-300 bg-blue-50 p-3"><p className="text-xs text-blue-700">{paymentReportMethod === 'all' ? 'Total facturado' : 'Total cobrado'}</p><strong>{paymentReportPending ? 'Cargando…' : rd(paymentReport.totals.sales)}</strong></div>
               </div>
               <div className="min-h-0 flex-1 overflow-auto border rounded-xl">
                 <Table>
                   <TableHeader><TableRow><TableHead>Fecha</TableHead><TableHead>Factura</TableHead><TableHead>Cliente / cajero</TableHead><TableHead>Método</TableHead>{paymentReportMethod === 'all' && <><TableHead className="text-right">Efectivo</TableHead><TableHead className="text-right">Tarjeta</TableHead></>}<TableHead className="text-right">{paymentReportMethod === 'all' ? 'Facturado' : `Cobrado en ${paymentReportMethodLabel.toLowerCase()}`}</TableHead></TableRow></TableHeader>
                   <TableBody>
-                    {isTxLoading ? <TableRow><TableCell colSpan={paymentReportColumns} className="text-center py-10">Cargando facturas...</TableCell></TableRow> : paymentReport.rows.length ? paymentReport.rows.map(row => <Fragment key={row.id}>
+                    {paymentReportPending ? <TableRow><TableCell colSpan={paymentReportColumns} className="text-center py-10">Cargando facturas del período...</TableCell></TableRow> : paymentReport.rows.length ? paymentReport.rows.map(row => <Fragment key={row.id}>
                       <TableRow><TableCell className="whitespace-nowrap text-xs">{row.date}</TableCell><TableCell className="text-xs max-w-40 break-all">{row.id}</TableCell><TableCell className="text-xs">{row.customerName}<br /><span className="text-muted-foreground">{row.cashierName}</span></TableCell><TableCell className="text-xs">{row.paymentMethod}{paymentReportMethod === 'all' && row.otherAmount > 0 ? ' + crédito/otros' : ''}</TableCell>{paymentReportMethod === 'all' && <><TableCell className="text-right text-xs">{rd(row.cashAmount)}</TableCell><TableCell className="text-right text-xs">{rd(row.cardAmount)}</TableCell></>}<TableCell className="text-right text-xs font-bold">{rd(paymentReportMethod === 'cash' ? row.cashAmount : paymentReportMethod === 'card' ? row.cardAmount : row.totalAmount)}</TableCell></TableRow>
                       <TableRow className="bg-blue-50/40"><TableCell colSpan={paymentReportColumns} className="py-2 px-4">
                         <p className="text-xs font-bold text-blue-800">Artículos de la factura</p>
@@ -834,7 +856,7 @@ export default function AccountingPage() {
                   </TableBody>
                 </Table>
               </div>
-              <DialogFooter className="items-center sm:justify-between gap-3"><span className="text-xs text-muted-foreground">{paymentReport.totals.count} facturas · En pagos mixtos, los artículos corresponden a la factura completa y el total cobrado al medio seleccionado.</span><Button onClick={handlePrintPaymentReport} disabled={!paymentReportPeriodValid || isTxLoading || !colmado} className="gap-2"><Printer className="h-4 w-4" /> Imprimir / guardar PDF</Button></DialogFooter>
+              <DialogFooter className="items-center sm:justify-between gap-3"><span className="text-xs text-muted-foreground">{paymentReportPending ? 'Cargando facturas…' : `${paymentReport.totals.count} facturas`} · En pagos mixtos, los artículos corresponden a la factura completa y el total cobrado al medio seleccionado.</span><Button onClick={handlePrintPaymentReport} disabled={!paymentReportPeriodValid || paymentReportPending || !!paymentTransactionsError || !colmado} className="gap-2"><Printer className="h-4 w-4" /> Imprimir / guardar PDF</Button></DialogFooter>
             </DialogContent>
           </Dialog>
 

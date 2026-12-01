@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPaymentSalesReport, firstPaymentSaleDate } from '../src/lib/payment-sales-report';
+import { buildPaymentSalesReport } from '../src/lib/payment-sales-report';
 
 test('desglosa efectivo, tarjeta y ventas mixtas sin sumar dos veces la factura', () => {
   const report = buildPaymentSalesReport([
@@ -58,17 +58,4 @@ test('filtra por medio de pago y suma solo el importe cobrado por el medio elegi
   assert.deepEqual(card.totals, { cash: 0, card: 100, other: 0, sales: 100, count: 2 });
   assert.equal(cash.rows[1].items[0].name, 'Arroz');
   assert.equal(card.rows[1].items[0].name, 'Arroz');
-});
-
-test('abre el historial desde el primer cobro registrado, aunque sea anterior al período general', () => {
-  const sales = [
-    { transactionType: 'Sale', createdAt: '2026-11-30', totalAmount: 20, cashAmount: 20 },
-    { transactionType: 'Sale', createdAt: '2026-09-19', totalAmount: 30, cardAmount: 30 },
-    { transactionType: 'Sale', createdAt: '2026-08-01', totalAmount: 80, paymentMethod: 'Fiado' },
-    { transactionType: 'Sale', createdAt: '2026-07-01', totalAmount: 50, paymentMethod: 'Tarjeta', isAnnulled: true },
-  ];
-  const firstDate = firstPaymentSaleDate(sales);
-  assert.equal(firstDate, '2026-09-19');
-  assert.deepEqual(buildPaymentSalesReport(sales, firstDate, '2026-11-30', 'card').totals,
-    { cash: 0, card: 30, other: 0, sales: 30, count: 1 });
 });
