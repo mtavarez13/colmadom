@@ -24,3 +24,21 @@ test('excluye anulaciones, abonos, fiado puro y fechas fuera del rango', () => {
   assert.deepEqual(report.rows.map(row => row.id), ['included']);
   assert.equal(report.totals.sales, 25);
 });
+
+test('conserva los artículos de facturas con tarjeta, incluso pagos mixtos', () => {
+  const report = buildPaymentSalesReport([
+    { id: 'card', transactionType: 'Sale', createdAt: '2026-11-05', totalAmount: 75, cardAmount: 75,
+      items: [{ name: 'Arroz', quantity: 2, price: 25 }, { productName: 'Aceite', quantity: 1, lineTotal: 25 }] },
+    { id: 'mixed', transactionType: 'Sale', createdAt: '2026-11-06', totalAmount: 60, cashAmount: 20, cardAmount: 40,
+      items: [{ name: 'Huevos', quantity: 6, amountInDop: 60 }] },
+    { id: 'old', transactionType: 'BarSale', createdAt: '2026-11-07', totalAmount: 10, paymentMethod: 'Tarjeta' },
+  ], '2026-11-01', '2026-11-30');
+  assert.deepEqual(report.rows[0].items, [
+    { name: 'Arroz', quantity: 2, unitType: '', lineTotal: 50 },
+    { name: 'Aceite', quantity: 1, unitType: '', lineTotal: 25 },
+  ]);
+  assert.equal(report.rows[1].items[0].name, 'Huevos');
+  assert.equal(report.rows[1].items[0].lineTotal, 60);
+  assert.deepEqual(report.rows[2].items, []);
+  assert.equal(report.totals.card, 125);
+});

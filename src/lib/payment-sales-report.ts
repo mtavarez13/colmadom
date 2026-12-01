@@ -1,13 +1,24 @@
 import { reportDateKey } from './accounting-report';
 
+export type PaymentSaleItem = { name: string; quantity: number | null; unitType: string; lineTotal: number | null };
+export type PaymentSaleRow = {
+  id: string; date: string; customerName: string; cashierName: string; paymentMethod: string;
+  cashAmount: number; cardAmount: number; otherAmount: number; totalAmount: number; items: PaymentSaleItem[];
+};
+
 const SALE_TYPES = new Set(['Sale', 'BarSale', 'OrderDelivery']);
 const amount = (value: unknown) => {
   const number = Number(value);
   return Number.isFinite(number) ? Math.max(0, Math.round(number * 100)) : 0;
 };
+const itemAmount = (value: unknown): number | null => {
+  if (value === undefined || value === null || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? Math.round(number * 100) / 100 : null;
+};
 
 export function buildPaymentSalesReport(transactions: any[], startDate: string, endDate: string) {
-  const rows = !startDate || !endDate || startDate > endDate ? [] : transactions.flatMap(tx => {
+  const rows: PaymentSaleRow[] = !startDate || !endDate || startDate > endDate ? [] : transactions.flatMap((tx): PaymentSaleRow[] => {
     const date = reportDateKey(tx.createdAt);
     if (tx.isAnnulled || !SALE_TYPES.has(String(tx.transactionType || '')) || date < startDate || date > endDate) return [];
 
@@ -15,6 +26,19 @@ export function buildPaymentSalesReport(transactions: any[], startDate: string, 
     const cashCents = amount(tx.cashAmount ?? (['Efectivo', 'Cash'].includes(tx.paymentMethod) ? tx.totalAmount : 0));
     const cardCents = amount(tx.cardAmount ?? (['Tarjeta', 'Card'].includes(tx.paymentMethod) ? tx.totalAmount : 0));
     if (cashCents === 0 && cardCents === 0) return [];
+
+    const items: PaymentSaleItem[] = Array.isArray(tx.items) ? tx.items.map((item: any) => {
+      const rawQuantity = Number(item.quantity ?? item.qty);
+      const quantity = Number.isFinite(rawQuantity) && rawQuantity > 0 ? rawQuantity : null;
+      const recordedTotal = itemAmount(item.lineTotal ?? item.amountInDop);
+      const unitPrice = itemAmount(item.price ?? item.unitPrice);
+      return {
+        name: String(item.name || item.productName || 'Artículo sin nombre'),
+        quantity,
+        unitType: String(item.unitType || ''),
+        lineTotal: recordedTotal ?? (unitPrice !== null && quantity !== null ? itemAmount(unitPrice * quantity) : null),
+      };
+    }) : [];
 
     return [{
       id: String(tx.id || ''),
@@ -26,6 +50,7 @@ export function buildPaymentSalesReport(transactions: any[], startDate: string, 
       cardAmount: cardCents / 100,
       otherAmount: (totalCents - cashCents - cardCents) / 100,
       totalAmount: totalCents / 100,
+      items,
     }];
   });
 
